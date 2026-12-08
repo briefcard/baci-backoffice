@@ -13,12 +13,40 @@ import { buildFormSections } from '../formSections.js';
 //                  page 1) + the full catalog with MSRP, wholesale unit price, and empty qty boxes.
 //   OrderCopyDoc — a client-shareable copy of a drafted order (lines, totals, deposit terms).
 
+// Which spreadsheet a document can also be saved as, read off the document element itself so
+// every PrintDoc call site gets the button without passing anything new.
+function sheetKindOf(child) {
+  if (child?.type === OrderCopyDoc) return 'order';
+  if (child?.type === BlankFormDoc) return 'form';
+  if (child?.type === RFQDoc) return 'rfq';
+  return null;
+}
+
 export function PrintDoc({ title, children, onClose }) {
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const doc = React.Children.toArray(children)[0];
+  const sheetKind = sheetKindOf(doc);
+  const saveSheet = async () => {
+    setSheetBusy(true);
+    try {
+      const { downloadSheet } = await import('../sheets.js');
+      await downloadSheet(sheetKind, doc.props);
+    } catch (e) {
+      window.alert(`Could not build the spreadsheet: ${e?.message || e}`);
+    } finally {
+      setSheetBusy(false);
+    }
+  };
   return createPortal(
     <div className="printdoc">
       <div className="printdoc-toolbar">
         <strong>{title}</strong>
-        <span>
+        <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {sheetKind && (
+            <button className="primary small" disabled={sheetBusy} onClick={saveSheet}>
+              {sheetBusy ? 'Building…' : '📊 Spreadsheet'}
+            </button>
+          )}
           <button className="primary small" onClick={() => window.print()}>
             🖨 Print / Save as PDF
           </button>
@@ -34,7 +62,7 @@ export function PrintDoc({ title, children, onClose }) {
 }
 
 // Brand assets from bacimilanousa.com: white logo on the site's electric-blue theme color.
-const BRAND_LOGO = 'https://bacimilanousa.com/cdn/shop/files/Baci_Logo_-_White.png?height=108';
+export const BRAND_LOGO = 'https://bacimilanousa.com/cdn/shop/files/Baci_Logo_-_White.png?height=108';
 
 function DocHeader({ subtitle }) {
   return (
@@ -154,6 +182,13 @@ export function BlankFormDoc({ snapshot, config }) {
   );
 }
 
+export const RFQ_TERMS = [
+  '* Unit cost and total columns are to be completed by the supplier — please quote in EUR or USD, stating currency and incoterms (e.g. FOB port).',
+  'Please confirm unit pricing, availability, packing (units per carton), and the earliest ship date / ETA for the quantities above. Where a pack size is shown, quantities are in those packs — please confirm it matches your cartoning.',
+  'Quantities are requested amounts and become binding only upon our written purchase-order confirmation.',
+  'Please reply referencing our RFQ number above.',
+];
+
 // ---- Supplier-facing order form / RFQ (from an inbound shipment draft) ----
 // Baci Milano USA is the BUYER here: SKU, item, photo, quantity, and a blank unit-cost column
 // for the supplier to quote. Print → Save as PDF → email to Turkey/Italy.
@@ -236,10 +271,9 @@ export function RFQDoc({ reference, origin, notes, lines, skuIndex }) {
       <div className="pf-terms">
         <div className="pf-block-head">TERMS &amp; CONDITIONS</div>
         <ul>
-          <li>* Unit cost and total columns are to be completed by the supplier — please quote in EUR or USD, stating currency and incoterms (e.g. FOB port).</li>
-          <li>Please confirm unit pricing, availability, packing (units per carton), and the earliest ship date / ETA for the quantities above. Where a pack size is shown, quantities are in those packs — please confirm it matches your cartoning.</li>
-          <li>Quantities are requested amounts and become binding only upon our written purchase-order confirmation.</li>
-          <li>Please reply referencing our RFQ number above.</li>
+          {RFQ_TERMS.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
         </ul>
       </div>
 
@@ -295,10 +329,9 @@ function LinesTable({ lines, currency, showOrigin }) {
   );
 }
 
-export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks', depositPctHint = null }) {
-  // Country of origin on the invoice — available when needed, OFF by default.
-  const [showOrigin, setShowOrigin] = useState(false);
-  const { lines, customer, notes, appliedPct = 0, result } = order;
+// The quote's money, computed once for both the printed copy and the spreadsheet.
+export function orderTotals(order, depositPctHint = null) {
+  const { lines, appliedPct = 0, result } = order;
   const ready = lines?.ready || [];
   const backorder = lines?.backorder || [];
   const sum = (its) => round2(its.reduce((s, i) => s + i.unit * i.qty, 0));
@@ -318,6 +351,20 @@ export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks
   const readyAfterVolume = round2(readySub * (1 - appliedPct / 100));
   // What the client pays NOW: everything shipping today + the deposit securing the backorder.
   const dueToday = depositAmount != null ? round2(readyAfterVolume + depositAmount) : null;
+  return {
+    ready, backorder, appliedPct, subtotal, retailTotal, retailMissing, afterVolume,
+    readyAfterVolume, depositPct, depositAmount, balanceAmount, dueToday,
+  };
+}
+
+export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks', depositPctHint = null }) {
+  // Country of origin on the invoice — available when needed, OFF by default.
+  const [showOrigin, setShowOrigin] = useState(false);
+  const { customer, notes, result } = order;
+  const {
+    ready, backorder, appliedPct, subtotal, retailTotal, retailMissing, afterVolume,
+    readyAfterVolume, depositPct, depositAmount, balanceAmount, dueToday,
+  } = orderTotals(order, depositPctHint);
   const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
   const submitted = !!(result?.ready || result?.backorder);
 
@@ -438,7 +485,7 @@ export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks
 
 // Quote terms / timelines / cost exclusions printed in the customer PDF footer. Wholesale
 // boilerplate — OWNER SHOULD REVIEW the exact wording with legal/ops before relying on it.
-const quoteTerms = (leadTime) => [
+export const quoteTerms = (leadTime) => [
   'Prices are wholesale, quoted in U.S. dollars, and EXCLUDE freight/shipping, insurance, duties, and any applicable state or local taxes unless expressly stated on this document.',
   'This quote is valid for 7 days from the date above. All items are subject to prior sale and to availability at time of order confirmation.',
   'In-stock ("ready to ship") items typically ship within 3–5 business days of cleared payment.',
