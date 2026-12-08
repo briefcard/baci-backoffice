@@ -51,6 +51,10 @@ function deriveDesign(title) {
   return parts.length > 1 ? parts[parts.length - 1].trim() : null;
 }
 
+const isMerchBundle = (p) =>
+  /^sets\s*&\s*bundles$/i.test((p.productType || '').trim()) ||
+  (p.tags || []).some((t) => /^bundle$/i.test(String(t).trim()));
+
 // Material(s) inferred from product tags (e.g. "Acrylic", "Porcelain").
 function deriveMaterials(tags, design) {
   const found = new Set();
@@ -173,6 +177,10 @@ export async function buildSnapshot() {
     for (const p of conn.nodes) {
       // Exclude products with "B2B" in the title or any tag (internal/B2B-only SKUs).
       if (/b2b/i.test(p.title || '') || (p.tags || []).some((t) => /b2b/i.test(t))) continue;
+      // Exclude the storefront's merchandising sets & bundles (SEO/gift/quiz products built from
+      // other SKUs). They carry no SKU of their own, so a rep can't stock-check or order them.
+      // Real stocked sets (e.g. a set of 6 plates) keep their own product type and stay in.
+      if (isMerchBundle(p)) continue;
       const variants = p.variants.nodes.map((v) => {
         // We fetch only the sellable (Miami) location's level, so that IS available-to-sell.
         // `incoming` = units on order / on the way to us (BackOrder flag).
