@@ -17,7 +17,8 @@ import { refreshDeposits, balancePreview, prepareBalance } from './deposits.js';
 import {
   REF_KINDS, listIntake, ingestDocument, assignDocument, ignoreDocument, listRefs, addRef, removeRef, matchRefs, applyPreview, applyDocument,
 } from './intakeDocs.js';
-import { searchCustomers, upsertCustomer } from './customers.js';
+import { searchCustomers, upsertCustomer, saveContact, findContact, contactShape } from './customers.js';
+import { readContactCard } from './contactScan.js';
 import { listCheckoutQueue } from './checkout.js';
 import { createPendingRow, savePending, listPending, getPending, markHandled } from './pending.js';
 import { createLink, resolveLink } from './links.js';
@@ -839,6 +840,28 @@ app.post('/api/customers', { preHandler: requireAuth }, async (req, reply) => {
     return { customer: await upsertCustomer(body) };
   } catch (err) {
     req.log.error({ err }, 'customer upsert failed');
+    return reply.code(400).send({ error: String(err?.message || err) });
+  }
+});
+
+// ---- Show contacts: photo of a card or badge -> fields to check -> Shopify customer ----
+app.post('/api/contacts/scan', { preHandler: requireAuth, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
+  try {
+    const contact = await readContactCard(req.body || {});
+    // Knowing this up front saves the rep from checking fields for someone already on file.
+    const found = await findContact(contact).catch(() => null);
+    return { contact, existing: contactShape(found) };
+  } catch (err) {
+    if (!err?.status) req.log.error({ err }, 'card scan failed');
+    return reply.code(err?.status || 500).send({ error: err?.status ? err.message : 'The scan failed. Try again.' });
+  }
+});
+
+app.post('/api/contacts', { preHandler: requireAuth }, async (req, reply) => {
+  try {
+    return await saveContact(req.body || {}, req.rep.email);
+  } catch (err) {
+    req.log.error({ err }, 'contact save failed');
     return reply.code(400).send({ error: String(err?.message || err) });
   }
 });

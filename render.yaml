@@ -32,6 +32,8 @@ services:
         sync: false
       - key: AGENT_API_TOKEN # WhatsApp agent bearer token — set SAME value in the gomehagent service
         sync: false
+      - key: ANTHROPIC_API_KEY # reads business cards and badges in the Contacts tab
+        sync: false
       - key: REQUIRED_DOCS
         value: commercial_invoice,packing_list,bill_of_lading,7501
       - key: JWT_SECRET

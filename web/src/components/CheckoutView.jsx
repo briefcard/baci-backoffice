@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { money } from '../domain.js';
+import { PayCode, canShowPayCode } from './PayCode.jsx';
 
 // The checkout captain's home base: a live list of orders reps captured in this app, each row
 // showing who it's for, whether it ships now or is a deposit-backorder, and the exact amount to
@@ -100,6 +101,7 @@ export function CheckoutView({ config }) {
 }
 
 function CheckoutRow({ d, currency, completed }) {
+  const [showCode, setShowCode] = useState(false);
   const isBackorder = d.type === 'backorder';
   const isDeposit = d.type === 'deposit';
   // A backorder whose deposit is on its own invoice has nothing to collect until its balance
@@ -141,12 +143,18 @@ function CheckoutRow({ d, currency, completed }) {
           <span className="co-due-lbl">{completed ? 'Total' : 'Collect now'}</span>
           <span className="co-due-amt">{money(d.dueNow, currency)}</span>
         </div>
+        {!waiting && canShowPayCode(d) && (
+          <button type="button" className="primary small pay-btn" onClick={() => setShowCode(true)}>
+            Show payment code
+          </button>
+        )}
         {!completed && !waiting && (
-          <a className="primary small pay-btn" href={d.adminUrl} target="_blank" rel="noreferrer">
-            Take payment ▸
+          <a className="link pay-link" href={d.adminUrl} target="_blank" rel="noreferrer">
+            Open in Shopify
           </a>
         )}
       </div>
+      {showCode && <PayCode d={d} currency={currency} onClose={() => setShowCode(false)} />}
     </div>
   );
 }

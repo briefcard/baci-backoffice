@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
+import { ScanCardButton } from './ScanCardButton.jsx';
 
 const looksLikeEmail = (s) => /\S+@\S+\.\S+/.test(s);
 
@@ -88,6 +89,26 @@ export function CustomerPicker({ value, onChange, mainCollections = [] }) {
     const f = emptyForm();
     if (looksLikeEmail(query)) f.email = query.trim();
     else f.name = query.trim();
+    setForm(f);
+    setErr('');
+    setMode('form');
+  };
+
+  // A scanned card is either someone Shopify already has, or a prefilled new-customer form.
+  const scanned = ({ contact, existing }) => {
+    if (existing) return pick(existing);
+    const f = emptyForm();
+    f.name = contact.company || contact.contactName;
+    f.email = contact.email;
+    f.phone = contact.phone;
+    f.address = {
+      address1: contact.address1,
+      address2: contact.address2,
+      city: contact.city,
+      province: contact.province,
+      zip: contact.zip,
+      country: contact.country || 'US',
+    };
     setForm(f);
     setErr('');
     setMode('form');
@@ -253,6 +274,7 @@ export function CustomerPicker({ value, onChange, mainCollections = [] }) {
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
+      {query.trim().length < 2 && <ScanCardButton className="link scan-link" onResult={scanned} />}
       {query.trim().length >= 2 && (
         <div className="cust-dropdown">
           {loading && <div className="cust-row muted">Searching…</div>}

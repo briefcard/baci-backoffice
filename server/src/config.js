@@ -161,6 +161,9 @@ export const cfg = {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+  // Reads business cards and badges photographed by reps (contactScan.js). No key = type by hand.
+  anthropicApiKey: (process.env.ANTHROPIC_API_KEY || '').trim(),
+  scanModel: (process.env.CARD_SCAN_MODEL || 'claude-haiku-5-5').trim(),
   jwtSecret: process.env.JWT_SECRET || 'dev-insecure-secret-change-me',
   databaseUrl: process.env.DATABASE_URL || '',
   resendApiKey: process.env.RESEND_API_KEY || '',

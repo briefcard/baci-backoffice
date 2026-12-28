@@ -40,6 +40,20 @@ installed:true, ~279 products, reps connected.
 - **Sellable location:** Miami Warehouse `gid://shopify/Location/104277705016` ONLY.
 - **Git identity:** repo-local `Gomeh Saias <gomehsaias@gmail.com>` (global config empty). `gh`/`jq` NOT installed.
 
+### Show contacts and payment codes (added Dec 2026)
+
+- **Contacts tab** (all reps): photo of a business card or badge → `POST /api/contacts/scan` →
+  Claude returns plain fields → the rep checks them → `POST /api/contacts` → Shopify customer
+  tagged with the event. Needs `ANTHROPIC_API_KEY` on Render; without it the form still works by
+  hand. Optional `CARD_SCAN_MODEL`. The photo is never stored. Same button in the cart's customer
+  picker.
+- Someone already in Shopify (exact email, or phone when there is no email) only gets the event
+  tag; saved details are never overwritten. No marketing consent is set. An event tag can never
+  contain "b2b" (that marks a repeat customer and lowers the deposit).
+- **Payment cards are never scanned.** The reader refuses them and drops anything that passes the
+  card-number checksum. Checkout → "Show payment code" shows Shopify's own checkout link for the
+  draft as a QR code. It appears only when the link charges exactly the amount due.
+
 ## 1. Business rules (all owner-locked)
 
 - **Wholesale = 50% of MSRP** (shop metafield `b2b.wholesale_discount_pct`=50, LIVE; per-variant

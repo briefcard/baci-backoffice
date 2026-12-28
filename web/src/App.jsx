@@ -8,6 +8,7 @@ import { Cart } from './components/Cart.jsx';
 import { CheckoutView } from './components/CheckoutView.jsx';
 import { OrderFormView, ExitGate } from './components/OrderFormView.jsx';
 import { ShareFormSheet } from './components/CustomerPicker.jsx';
+import { ContactsView } from './components/ContactsView.jsx';
 import { PendingView } from './components/PendingView.jsx';
 import { OrdersView } from './components/OrdersView.jsx';
 import { InboundView } from './components/InboundView.jsx';
@@ -291,6 +292,7 @@ function Shell({ me }) {
   const showPending = view === 'pending';
   const showQuotes = view === 'quotes';
   const showOrders = view === 'orders';
+  const showContacts = view === 'contacts';
   const showInbound = isAdmin && view === 'inbound';
 
   // A rep opened a submitted form: seed the normal cart with its lines (priced from the live
@@ -418,6 +420,9 @@ function Shell({ me }) {
           <button className={showOrders ? 'tab active' : 'tab'} onClick={() => setView('orders')}>
             Orders
           </button>
+          <button className={showContacts ? 'tab active' : 'tab'} onClick={() => setView('contacts')}>
+            Contacts
+          </button>
           {isCaptain && (
             <button className={view === 'checkout' ? 'tab active' : 'tab'} onClick={() => setView('checkout')}>
               Checkout
@@ -429,7 +434,7 @@ function Shell({ me }) {
             </button>
           )}
         </div>
-        {!showCheckout && !showPending && !showQuotes && !showOrders && !showInbound && (
+        {!showCheckout && !showPending && !showQuotes && !showOrders && !showInbound && !showContacts && (
           <input
             className="search"
             placeholder="Search SKU, name, or type…"
@@ -440,7 +445,9 @@ function Shell({ me }) {
         )}
       </header>
       <main>
-        {showInbound ? (
+        {showContacts ? (
+          <ContactsView />
+        ) : showInbound ? (
           <InboundView snapshot={s.snapshot} />
         ) : showCheckout ? (
           <CheckoutView config={s.config} />
@@ -473,7 +480,7 @@ function Shell({ me }) {
         )}
       </main>
 
-      {!showCheckout && !showPending && !showOrders && !showInbound && cartItems.length > 0 && (
+      {!showCheckout && !showPending && !showOrders && !showInbound && !showContacts && cartItems.length > 0 && (
         <button className="cartbar" onClick={() => setShowCart(true)}>
           <span>
             {cartCount(cartItems)} item{cartCount(cartItems) !== 1 ? 's' : ''}
