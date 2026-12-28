@@ -310,7 +310,7 @@ export function snapshotResponse() {
     version: cache.version,
     builtAt: cache.builtAt,
     showcase: cache.showcase,
-    config: { ...cache.config, leadTime: cfg.leadTimeText, mainCollections: cfg.mainCollections, formCollections: formCollections() },
+    config: { ...cache.config, payInFull: cfg.payInFull, leadTime: cfg.leadTimeText, mainCollections: cfg.mainCollections, formCollections: formCollections() },
     products: overlaidProducts(),
   };
 }

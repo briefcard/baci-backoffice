@@ -331,7 +331,8 @@ function LinesTable({ lines, currency, showOrigin }) {
 
 // The quote's money, computed once for both the printed copy and the spreadsheet.
 export function orderTotals(order, depositPctHint = null) {
-  const { lines, appliedPct = 0, result } = order;
+  const { lines, appliedPct = 0, result, payInFull } = order;
+  if (payInFull) depositPctHint = null; // no deposit: the whole total is due at order
   const ready = lines?.ready || [];
   const backorder = lines?.backorder || [];
   const sum = (its) => round2(its.reduce((s, i) => s + i.unit * i.qty, 0));
@@ -374,7 +375,7 @@ export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks
         <DocHeader subtitle={submitted ? 'WHOLESALE ORDER SUMMARY' : 'WHOLESALE ORDER — DRAFT'} />
         <div className="pf-meta">
           <div>{today}</div>
-          {result?.ready?.name && <div>Order ref: {result.ready.name} (ready to ship)</div>}
+          {result?.ready?.name && <div>Order ref: {result.ready.name}{result.ready.payInFull ? '' : ' (ready to ship)'}</div>}
           {result?.backorder?.name && <div>Order ref: {result.backorder.name} (backorder)</div>}
           {!submitted && <div className="pf-draft-note">Pending confirmation — not yet an order</div>}
         </div>
@@ -405,7 +406,7 @@ export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks
       {backorder.length > 0 && (
         <section className="pf-section">
           <div className="pf-section-head">
-            <h2>Backorder — ships in approx. {leadTime}</h2>
+            <h2>{order.payInFull ? 'Pre-order' : 'Backorder'} — ships in approx. {leadTime}</h2>
           </div>
           <LinesTable lines={backorder} currency={currency} showOrigin={showOrigin} />
         </section>
@@ -469,7 +470,7 @@ export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks
       <div className="pf-terms">
         <div className="pf-block-head">TERMS &amp; CONDITIONS</div>
         <ul>
-          {quoteTerms(leadTime).map((t, i) => (
+          {quoteTerms(leadTime, order.payInFull).map((t, i) => (
             <li key={i}>{t}</li>
           ))}
         </ul>
@@ -485,11 +486,13 @@ export function OrderCopyDoc({ order, currency = 'USD', leadTime = '6–10 weeks
 
 // Quote terms / timelines / cost exclusions printed in the customer PDF footer. Wholesale
 // boilerplate — OWNER SHOULD REVIEW the exact wording with legal/ops before relying on it.
-export const quoteTerms = (leadTime) => [
+export const quoteTerms = (leadTime, payInFull) => [
   'Prices are wholesale, quoted in U.S. dollars, and EXCLUDE freight/shipping, insurance, duties, and any applicable state or local taxes unless expressly stated on this document.',
   'This quote is valid for 7 days from the date above. All items are subject to prior sale and to availability at time of order confirmation.',
   'In-stock ("ready to ship") items typically ship within 3–5 business days of cleared payment.',
-  `Backordered items typically ship in ${leadTime} from order confirmation; any ship/arrival dates shown are good-faith estimates and may change.`,
-  'Backorder deposits are applied to the balance due at fulfillment; the remaining balance is due before the backordered goods ship.',
+  `${payInFull ? 'Pre-order' : 'Backordered'} items typically ship in ${leadTime} from order confirmation; any ship/arrival dates shown are good-faith estimates and may change.`,
+  payInFull
+    ? 'Payment in full is due at order, including pre-order items. Pre-order items ship separately when they arrive, with no further payment for the goods.'
+    : 'Backorder deposits are applied to the balance due at fulfillment; the remaining balance is due before the backordered goods ship.',
   'This document is a quotation, not an invoice or confirmed order, until accepted by Baci Milano USA and payment terms are met.',
 ];

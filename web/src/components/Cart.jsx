@@ -4,6 +4,7 @@ import { money, maxAdditionalPct, round2, splitByAvailability, packSize, packLab
 import { api } from '../api.js';
 import { CustomerPicker } from './CustomerPicker.jsx';
 import { PrintDoc, OrderCopyDoc } from './PrintDocs.jsx';
+import { PayCode, canShowPayCode } from './PayCode.jsx';
 
 const sum = (its) => its.reduce((s, i) => s + i.unit * i.qty, 0);
 
@@ -19,6 +20,7 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
   const items = useCart();
   const currency = config?.currency || 'USD';
   const tiers = config?.tiers || [];
+  const payInFull = !!config?.payInFull; // one order, one payment, pre-order items included
   const depositTiers = config?.depositPct || { new_customer: 40, repeat_customer: 30 };
 
   const { ready, backorder } = useMemo(() => splitByAvailability(items, availability), [items, availability]);
@@ -65,6 +67,7 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
   const [done, setDone] = useState(null);
   const [doneCtx, setDoneCtx] = useState(null); // snapshot of the order for the printable copy
   const [showPrint, setShowPrint] = useState(false);
+  const [showCode, setShowCode] = useState(false);
   const [showQuote, setShowQuote] = useState(false); // pre-confirm quote PDF (client adjustments)
   const [askNoAddress, setAskNoAddress] = useState(false); // ship-to confirmation gate
 
@@ -85,6 +88,8 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
   const depositAmount = round2(backorderAfterVolume * (depositPct / 100));
   const balanceAmount = round2(backorderAfterVolume - depositAmount);
   const grandTotal = readyTotal + backorderAfterVolume;
+  // Units about to be charged in full that no shipment covers.
+  const unsourced = backorder.reduce((n, i) => n + (avail?.get(i.variantId)?.unavailable || 0), 0);
 
   const submit = async () => {
     setErr('');
@@ -116,6 +121,7 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
         customer: customer ? { name: customer.name, email: customer.email, phone: customer.phone } : null,
         notes,
         appliedPct: applied,
+        payInFull,
         result: res,
       });
       setDone(res);
@@ -127,6 +133,10 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
   };
 
   if (done) {
+    const total = Number(done.ready?.total) || 0;
+    const pay = done.ready?.payInFull
+      ? { name: done.ready.name, customer: doneCtx?.customer?.name, invoiceUrl: done.ready.invoiceUrl, total, dueNow: total }
+      : null;
     return (
       <div className="cart-overlay">
         <div className="cart">
@@ -135,7 +145,16 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
             {done.ready && (
               <div className="done-order">
                 <h2>Draft order {done.ready.name} created</h2>
-                <div className="muted small">Ready to ship</div>
+                <div className="muted small">
+                  {!pay
+                    ? 'Ready to ship'
+                    : `${money(total, currency)} to collect now${done.ready.laterUnits ? ` · ${done.ready.laterUnits} unit${done.ready.laterUnits === 1 ? '' : 's'} ship later` : ''}`}
+                </div>
+                {pay && canShowPayCode(pay) && (
+                  <button className="primary" onClick={() => setShowCode(true)}>
+                    Show payment code
+                  </button>
+                )}
                 {done.ready.invoiceUrl && (
                   <a className="link" href={done.ready.invoiceUrl} target="_blank" rel="noreferrer">
                     Open in Shopify ▸
@@ -182,6 +201,7 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
             </button>
           </div>
         </div>
+        {showCode && pay && <PayCode d={pay} currency={currency} onClose={() => setShowCode(false)} />}
         {showPrint && doneCtx && (
           <PrintDoc title="Order copy" onClose={() => setShowPrint(false)}>
             <OrderCopyDoc order={doneCtx} currency={currency} leadTime={config?.leadTime} depositPctHint={depositPct} />
@@ -215,6 +235,12 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
     );
   };
 
+  // A line can be split between in stock and pre-order, so step the item's whole quantity.
+  const step = (variantId, by) => {
+    const line = items.find((x) => x.variantId === variantId);
+    if (line) cart.setQty(variantId, line.qty + by);
+  };
+
   const renderLines = (its, withSource) =>
     its.map((i) => (
       <div className="citem-wrap" key={i.variantId}>
@@ -230,9 +256,9 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
           </div>
         </div>
         <div className="qty">
-          <button onClick={() => cart.setQty(i.variantId, i.qty - 1)}>−</button>
+          <button onClick={() => step(i.variantId, -1)}>−</button>
           <span className="qn">{i.qty}</span>
-          <button onClick={() => cart.setQty(i.variantId, i.qty + 1)}>+</button>
+          <button onClick={() => step(i.variantId, 1)}>+</button>
         </div>
         <div className="clt">{money(i.unit * i.qty, currency)}</div>
       </div>
@@ -267,7 +293,7 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
 
           {backorder.length > 0 && (
             <>
-              <div className="order-section-head warn">Backorder — deposit required</div>
+              <div className="order-section-head warn">{payInFull ? 'Pre-order — paid now, ships later' : 'Backorder — deposit required'}</div>
               {renderLines(backorder, true)}
             </>
           )}
@@ -296,7 +322,16 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
                 </div>
               )}
 
-              {backorder.length > 0 && (
+              {payInFull && unsourced > 0 && (
+                <div className="min-warn">
+                  <strong>
+                    {unsourced} unit{unsourced === 1 ? '' : 's'} not on any shipment
+                  </strong>
+                  <div className="min-note">The buyer pays for these now. Confirm the supplier has them first.</div>
+                </div>
+              )}
+
+              {!payInFull && backorder.length > 0 && (
                 <div className="deposit-preview">
                   <div className="crow">
                     <span>
@@ -365,7 +400,7 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
                 disabled={busy}
                 onClick={() => (needsAddressConfirm ? setAskNoAddress(true) : submit())}
               >
-                {busy ? 'Creating…' : `Create order${backorder.length ? 's' : ''} · ${money(grandTotal, currency)}`}
+                {busy ? 'Creating…' : `Create order${!payInFull && backorder.length ? 's' : ''} · ${money(grandTotal, currency)}`}
               </button>
               {/* Client-quote round-trips: export the branded quote BEFORE confirming, so the
                   rep can send it, take adjustments (close drawer, add items, reopen), re-send. */}
@@ -426,6 +461,7 @@ export function Cart({ config, availability, onClose, onFinished, onDiscard, pen
                 customer: customer ? { name: customer.name, email: customer.email, phone: customer.phone } : null,
                 notes,
                 appliedPct: applied,
+                payInFull,
                 result: null,
               }}
               currency={currency}

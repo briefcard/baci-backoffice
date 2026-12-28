@@ -51,6 +51,17 @@ export async function refreshDeposits({ force = false } = {}) {
       }
       if (JSON.stringify(payment) !== JSON.stringify(o.payment || {})) await updateOrder(o.id, { payment });
 
+      // Pay-in-full order: once paid, its units on the way are held for it.
+      if (o.readyDraft?.payInFull && !o.readyDraft.paidAt) {
+        const s = statuses.get(o.readyDraft.id);
+        if (s?.status === 'COMPLETED' && (!s.verified || s.order?.financialStatus === 'PAID')) {
+          await updateOrder(o.id, { readyDraft: { ...o.readyDraft, paidAt: s.completedAt || new Date().toISOString() } });
+          await setOrderFirm(o.id, true);
+          await addEvent(o.id, 'order_paid', { draft: o.readyDraft.name, order: s.order?.name || null, verified: s.verified });
+          paid += 1;
+        }
+      }
+
       if (!o.depositDraft?.id || o.depositDraft.status === 'paid') continue;
       const st = statuses.get(o.depositDraft.id);
       if (st?.status !== 'COMPLETED') continue;

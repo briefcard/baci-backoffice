@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { money } from '../domain.js';
+import { PayCode, canShowPayCode } from './PayCode.jsx';
 
 // The checkout captain's home base: a live list of orders reps captured in this app, each row
 // showing who it's for, whether it ships now or is a deposit-backorder, and the exact amount to
@@ -40,10 +41,9 @@ export function CheckoutView({ config }) {
           <p>
             This tab is the payment queue for the person at the register. Every order a rep
             confirms becomes a Shopify <strong>draft order</strong>, and it appears here with the{' '}
-            <strong>exact amount to collect now</strong> — the full total for ready-to-ship
-            orders, or just the deposit for backorders. "Take payment" opens that draft in
-            Shopify, where you collect payment (register card reader, POS, or invoice) and the
-            draft becomes a real paid order.
+            <strong>exact amount to collect now</strong> — the full order total,
+            including items that ship later. The buyer scans the payment code and pays once, and
+            the draft becomes a real paid order.
           </p>
           <p className="muted">
             It's empty because this app isn't connected to the live Shopify store yet (no orders
@@ -100,6 +100,7 @@ export function CheckoutView({ config }) {
 }
 
 function CheckoutRow({ d, currency, completed }) {
+  const [showCode, setShowCode] = useState(false);
   const isBackorder = d.type === 'backorder';
   const isDeposit = d.type === 'deposit';
   // A backorder whose deposit is on its own invoice has nothing to collect until its balance
@@ -121,6 +122,7 @@ function CheckoutRow({ d, currency, completed }) {
           {d.rep ? ` · ${d.rep}` : ''}
           {isBackorder && d.customerTier ? ` · ${d.customerTier}` : ''}
         </div>
+        {d.shipsLater && <div className="co-line3 small">Paid in full now · {d.shipsLater} ship later</div>}
         {isDeposit && d.depositFor && <div className="co-line3 small">Deposit for backorder {d.depositFor}</div>}
         {waiting && (
           <div className="co-line3 small">
@@ -141,12 +143,18 @@ function CheckoutRow({ d, currency, completed }) {
           <span className="co-due-lbl">{completed ? 'Total' : 'Collect now'}</span>
           <span className="co-due-amt">{money(d.dueNow, currency)}</span>
         </div>
+        {!waiting && canShowPayCode(d) && (
+          <button type="button" className="primary small pay-btn" onClick={() => setShowCode(true)}>
+            Show payment code
+          </button>
+        )}
         {!completed && !waiting && (
-          <a className="primary small pay-btn" href={d.adminUrl} target="_blank" rel="noreferrer">
-            Take payment ▸
+          <a className="link pay-link" href={d.adminUrl} target="_blank" rel="noreferrer">
+            Open in Shopify
           </a>
         )}
       </div>
+      {showCode && <PayCode d={d} currency={currency} onClose={() => setShowCode(false)} />}
     </div>
   );
 }

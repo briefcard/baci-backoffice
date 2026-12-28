@@ -108,6 +108,11 @@ export const cfg = {
   // Backorder deposit %, owner-set (2026-07-01): new customers put more down than repeat/B2B-tagged ones.
   defaultDepositNewPct: Number(process.env.DEFAULT_DEPOSIT_NEW_PCT || 40),
   defaultDepositRepeatPct: Number(process.env.DEFAULT_DEPOSIT_REPEAT_PCT || 30),
+  // One draft order per sale, charged in full, in-stock and pre-order items together, so the buyer
+  // pays once (owner's rule, 2026-12-27). PAY_IN_FULL=false brings back separate backorder drafts
+  // with deposits; the settings below only apply then.
+  payInFull: bool(process.env.PAY_IN_FULL, true),
+
   // Backorders get a separate deposit draft order to collect now (two-invoice deposits). Set
   // DEPOSIT_INVOICES=false to go back to a single backorder draft with a deposit note.
   depositInvoices: bool(process.env.DEPOSIT_INVOICES, true),
@@ -161,6 +166,9 @@ export const cfg = {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
+  // Reads business cards and badges photographed by reps (contactScan.js). No key = type by hand.
+  anthropicApiKey: (process.env.ANTHROPIC_API_KEY || '').trim(),
+  scanModel: (process.env.CARD_SCAN_MODEL || 'claude-haiku-5-5').trim(),
   jwtSecret: process.env.JWT_SECRET || 'dev-insecure-secret-change-me',
   databaseUrl: process.env.DATABASE_URL || '',
   resendApiKey: process.env.RESEND_API_KEY || '',

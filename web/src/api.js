@@ -46,6 +46,8 @@ export const api = {
   createOrder: (payload) => jpost('/api/orders', payload),
   searchCustomers: (q) => jget(`/api/customers/search?q=${encodeURIComponent(q)}`),
   upsertCustomer: (profile) => jpost('/api/customers', profile),
+  scanContact: (photo) => jpost('/api/contacts/scan', photo),
+  saveContact: (contact) => jpost('/api/contacts', contact),
   checkoutQueue: () => jget('/api/checkout/queue'),
   createFormLink: (body) => jpost('/api/form-links', body),
   // Customer order form: kiosk submits under the rep session; QR uses the per-event code.

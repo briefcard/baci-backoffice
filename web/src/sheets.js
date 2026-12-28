@@ -219,7 +219,7 @@ async function buildOrder(wb, { order, leadTime = '6–10 weeks', depositPctHint
   const ws = newSheet(wb, submitted ? 'Order' : 'Quote', [PHOTO_W, 40, 16, 9, 7, 8, 12, 12, 13, 14]);
   const NC = 10;
   const meta = [todayLong()];
-  if (result?.ready?.name) meta.push(`Order ref: ${result.ready.name} (ready to ship)`);
+  if (result?.ready?.name) meta.push(`Order ref: ${result.ready.name}${result.ready.payInFull ? '' : ' (ready to ship)'}`);
   if (result?.backorder?.name) meta.push(`Order ref: ${result.backorder.name} (backorder)`);
   if (!submitted) meta.push('Pending confirmation — not yet an order');
   const who = [customer?.name, customer?.email, customer?.phone].filter(Boolean);
@@ -259,7 +259,7 @@ async function buildOrder(wb, { order, leadTime = '6–10 weeks', depositPctHint
     r++;
   };
   section('ready', 'Ready to ship', t.ready);
-  section('backorder', `Backorder — ships in approx. ${leadTime}`, t.backorder);
+  section('backorder', `${order.payInFull ? 'Pre-order' : 'Backorder'} — ships in approx. ${leadTime}`, t.backorder);
 
   const L = 8; // label column; values land in I
   const pct = t.appliedPct || 0;
@@ -295,7 +295,7 @@ async function buildOrder(wb, { order, leadTime = '6–10 weeks', depositPctHint
   }
   r++;
   if (notes) r = textBlock(ws, r, NC, 'NOTES', [notes]);
-  r = textBlock(ws, r, NC, 'TERMS & CONDITIONS', quoteTerms(leadTime));
+  r = textBlock(ws, r, NC, 'TERMS & CONDITIONS', quoteTerms(leadTime, order.payInFull));
   textBlock(ws, r, NC, 'QUESTIONS OR CHANGES', ['Your Baci Milano sales rep · 305.600.0099 · GS@BaciMilanoUSA.com']);
 
   const name = customer?.name ? ` - ${customer.name}` : '';

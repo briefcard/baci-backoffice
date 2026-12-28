@@ -226,7 +226,7 @@ function FormRow({ product, availability, pct, currency, qty, setQ, lead }) {
             const avail = Math.max(0, availability?.[v.id] ?? v.available ?? 0);
             const out = avail <= 0;
             // Oversell guard, customer-visible: any quantity beyond current stock is flagged as
-            // the deposit portion (without ever showing the raw stock number unprompted).
+            // pre-order (without ever showing the raw stock number unprompted).
             const entered = Math.floor(Number(qty[v.id]) || 0);
             const over = Math.max(0, entered - avail);
             return (
@@ -241,8 +241,8 @@ function FormRow({ product, availability, pct, currency, qty, setQ, lead }) {
                   {packSize(v) > 1 && entered > 0 && (
                     <span className="fpieces">= {pieces(v, entered)} pieces</span>
                   )}
-                  {out && <span className="flater">deposit · ~{lead}</span>}
-                  {!out && over > 0 && <span className="flater">+{over} on deposit</span>}
+                  {out && <span className="flater">pre-order · ~{lead}</span>}
+                  {!out && over > 0 && <span className="flater">+{over} pre-order</span>}
                 </div>
                 {/* A price-free payload has no retailPrice to work from — pricing it here would
                     render "$NaN". The lookbook is the only surface a price-free share reaches,

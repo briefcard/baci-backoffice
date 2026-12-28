@@ -241,3 +241,112 @@ export async function resolveCustomer(customer) {
   }
   return { customerId: null, isRepeat: false, address: null };
 }
+
+// ---- Show contacts: a person met at the booth, with or without an order ----
+
+const FIND_CONTACT = `query($q: String!) {
+  customers(first: 5, query: $q) { nodes { ${CUSTOMER_FIELDS} } }
+}`;
+
+const TAGS_ADD = `mutation($id: ID!, $tags: [String!]!) {
+  tagsAdd(id: $id, tags: $tags) { userErrors { field message } }
+}`;
+
+const digits = (s) => String(s || '').replace(/\D/g, '');
+
+// Shopify wants +<country><number>. Ten digits is a US/Canada number written the usual way.
+export function toE164(phone) {
+  const raw = String(phone || '').trim();
+  if (!raw) return '';
+  const d = digits(raw);
+  if (raw.startsWith('+')) return `+${d}`;
+  if (d.length === 10) return `+1${d}`;
+  if (d.length === 11 && d.startsWith('1')) return `+${d}`;
+  return raw;
+}
+
+// The event becomes a tag. "b2b" is replaced because any tag containing it marks a customer as
+// a repeat buyer, which lowers their deposit.
+export function eventTag(event) {
+  const tag = String(event || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/b2b/g, 'trade').replace(/^-+|-+$/g, '').slice(0, 40);
+  return /b2b/.test(tag) ? '' : tag;
+}
+
+// The customer who already has exactly this email (or, with no email, exactly this phone).
+export async function findContact({ email, phone }) {
+  const e = String(email || '').trim().toLowerCase();
+  const p = toE164(phone);
+  if (e) {
+    const r = await shopifyGraphQL(FIND_CONTACT, { q: `email:"${e.replace(/["\\]/g, '')}"` });
+    return (r.customers?.nodes || []).find((c) => (c.defaultEmailAddress?.emailAddress || '').toLowerCase() === e) || null;
+  }
+  if (digits(p).length >= 10) {
+    const r = await shopifyGraphQL(FIND_CONTACT, { q: `phone:"${p.replace(/["\\]/g, '')}"` });
+    return (r.customers?.nodes || []).find((c) => digits(c.defaultPhoneNumber?.phoneNumber) === digits(p)) || null;
+  }
+  return null;
+}
+
+export const contactShape = toClientShape;
+
+// Save a contact to Shopify. Someone who is already a customer only gets the event tag: their
+// saved name, phone and address are never overwritten by what a card says.
+// Returns { customer, existed, warnings }.
+export async function saveContact(c = {}, repEmail = '') {
+  const email = String(c.email || '').trim().toLowerCase();
+  const phone = toE164(c.phone);
+  if (!email && !phone) throw new Error('Add an email or a phone number.');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('That email does not look right.');
+  const tag = eventTag(c.event);
+  const warnings = [];
+
+  const existing = await findContact({ email, phone });
+  if (existing) {
+    if (tag) {
+      const r = await shopifyGraphQL(TAGS_ADD, { id: existing.id, tags: [tag] });
+      const errs = r.tagsAdd?.userErrors || [];
+      if (errs.length) throw new Error(errs.map((e) => e.message).join('; '));
+    }
+    if (c.notes) warnings.push('Already a customer, so your note was not saved.');
+    return { customer: toClientShape(existing), existed: true, warnings };
+  }
+
+  const company = String(c.company || '').trim();
+  const note = (withPhone) => [
+    company && `Company: ${company}`,
+    c.title && `Title: ${c.title}`,
+    c.website && `Website: ${c.website}`,
+    withPhone && `Phone: ${c.phone}`,
+    c.event && `Met at: ${c.event}${repEmail ? ` (${repEmail})` : ''}`,
+    c.notes,
+  ].filter(Boolean).join('\n');
+
+  const input = { note: note(false), metafields: [] };
+  if (email) input.email = email;
+  if (phone) input.phone = phone;
+  if (tag) input.tags = [tag];
+  if (company) input.metafields.push({ namespace: 'b2b', key: 'company', type: 'single_line_text_field', value: company });
+  splitName(c.contactName || company, input);
+
+  let r = (await shopifyGraphQL(CUSTOMER_CREATE, { input })).customerCreate;
+  if (r?.userErrors?.length && phone && email) {
+    // Shopify refuses some phone numbers. Keep the contact, and keep the number in the note.
+    delete input.phone;
+    input.note = note(true);
+    r = (await shopifyGraphQL(CUSTOMER_CREATE, { input })).customerCreate;
+    if (!r?.userErrors?.length) warnings.push('Shopify did not accept the phone number. It is in the note.');
+  }
+  if (r?.userErrors?.length) throw new Error(r.userErrors.map((e) => e.message).join('; '));
+  if (!r?.customer?.id) throw new Error('Shopify did not save the contact.');
+
+  if (c.address1 && c.city) {
+    const address = { address1: c.address1, city: c.city, countryCode: String(c.country || 'US').toUpperCase() };
+    if (c.address2) address.address2 = c.address2;
+    if (c.zip) address.zip = c.zip;
+    if (company) address.company = company;
+    if (/^[a-z]{2,3}$/i.test(c.province || '')) address.provinceCode = c.province.toUpperCase();
+    const a = await shopifyGraphQL(ADDRESS_CREATE, { customerId: r.customer.id, address }).catch(() => null);
+    if (!a || a.customerAddressCreate?.userErrors?.length) warnings.push('The address was not saved. Add it in Shopify.');
+  }
+  return { customer: toClientShape(r.customer), existed: false, warnings };
+}

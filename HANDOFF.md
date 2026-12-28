@@ -40,12 +40,33 @@ installed:true, ~279 products, reps connected.
 - **Sellable location:** Miami Warehouse `gid://shopify/Location/104277705016` ONLY.
 - **Git identity:** repo-local `Gomeh Saias <gomehsaias@gmail.com>` (global config empty). `gh`/`jq` NOT installed.
 
+### Show contacts and payment codes (added Dec 2026)
+
+- **Contacts tab** (all reps): photo of a business card or badge → `POST /api/contacts/scan` →
+  Claude returns plain fields → the rep checks them → `POST /api/contacts` → Shopify customer
+  tagged with the event. Needs `ANTHROPIC_API_KEY` on Render; without it the form still works by
+  hand. Optional `CARD_SCAN_MODEL`. The photo is never stored. Same button in the cart's customer
+  picker.
+- Someone already in Shopify (exact email, or phone when there is no email) only gets the event
+  tag; saved details are never overwritten. No marketing consent is set. An event tag can never
+  contain "b2b" (that marks a repeat customer and lowers the deposit).
+- **Payment cards are never scanned.** The reader refuses them and drops anything that passes the
+  card-number checksum. Checkout → "Show payment code" shows Shopify's own checkout link for the
+  draft as a QR code. It appears only when the link charges exactly the amount due.
+
 ## 1. Business rules (all owner-locked)
 
 - **Wholesale = 50% of MSRP** (shop metafield `b2b.wholesale_discount_pct`=50, LIVE; per-variant
   `b2b.wholesale_price` overrides win). MSRP shown alongside, plainly (not struck on the form).
 - **Volume ladder** (only rep lever, order-level, capped): +2% per $10k wholesale-subtotal band,
   cap +10% at $50k (shop metafield `b2b.volume_discount_tiers`).
+- **Pay in full (default since 2026-12-27, owner's rule):** one draft per order, in-stock and pre-order
+  items together, charged in full, so the buyer enters a card once. Tags `pay-in-full` +
+  `ready-to-ship` or `has-preorder`; the note and `Ships later` attribute say what ships later; the
+  order book keeps the per-line split. The +72h hold covers pre-order units too and is REQUIRED:
+  without it Shopify's payment page shows "Sold out" and drops them (checked live 2026-12-27). After
+  the hold lapses an unpaid link stops working for out-of-stock items. Paid = Shopify order `PAID`
+  -> reservations firm (`order_paid`). `PAY_IN_FULL=false` restores the deposit flow below.
 - **Backorder deposits:** new customer **40%**, repeat **30%** (shop metafield `b2b.deposit_pct`).
   "Repeat" = Shopify customer tag matching `/b2b/i`, resolved SERVER-side (never client-trusted).
 - **Oversell guard:** each cart line split by live Miami stock → up to TWO draft orders (ready +
