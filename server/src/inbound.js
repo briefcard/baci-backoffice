@@ -47,6 +47,7 @@ function sanitizeLines(lines) {
         : [],
       shopifySynced: !!l.shopifySynced,
       syncError: l.syncError || null,
+      stockKey: s(l.stockKey, 64),
       receivedAt: l.receivedAt || null,
       receivedBy: l.receivedBy || null,
       // from supplier documents (see intakeDocs.applyDocument)
@@ -180,10 +181,10 @@ export async function createShipment(by, body = {}) {
 async function insertLine(shipmentId, l) {
   await q(
     `INSERT INTO inbound_lines (id, shipment_id, variant_id, sku, title, expected, received, damaged, bins, shopify_synced, sync_error, received_at, received_by,
-       unit_cost, currency, made_in, hs_code, cartons, net_kg, gross_kg, cbm)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+       unit_cost, currency, made_in, hs_code, cartons, net_kg, gross_kg, cbm, stock_key)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
     [l.id, shipmentId, l.variantId, l.sku, l.title, l.expected, l.received, l.damaged, JSON.stringify(l.bins), l.shopifySynced, l.syncError, l.receivedAt, l.receivedBy,
-      l.unitCost ?? null, l.currency ?? null, l.madeIn ?? null, l.hsCode ?? null, l.cartons ?? null, l.netKg ?? null, l.grossKg ?? null, l.cbm ?? null]
+      l.unitCost ?? null, l.currency ?? null, l.madeIn ?? null, l.hsCode ?? null, l.cartons ?? null, l.netKg ?? null, l.grossKg ?? null, l.cbm ?? null, l.stockKey ?? null]
   );
 }
 
@@ -217,6 +218,7 @@ function rowToShipment(r, lines) {
       bins: l.bins || [],
       shopifySynced: l.shopify_synced,
       syncError: l.sync_error,
+      stockKey: l.stock_key || null,
       receivedAt: l.received_at instanceof Date ? l.received_at.toISOString() : l.received_at,
       receivedBy: l.received_by,
       unitCost: num(l.unit_cost),
@@ -256,8 +258,24 @@ export async function getShipment(id) {
   return rowToShipment(rows[0], lines);
 }
 
+// Work on one shipment runs one step at a time. Saving a count and saving the editor both read
+// the shipment, then write it; interleaved, the second write would undo the first, and a line
+// that lost its "received" mark could be added to stock again.
+const queues = new Map(); // shipment id -> tail of its queue
+function oneAtATime(id, fn) {
+  const run = (queues.get(id) || Promise.resolve()).then(fn);
+  const tail = run.catch(() => {});
+  queues.set(id, tail);
+  tail.then(() => { if (queues.get(id) === tail) queues.delete(id); });
+  return run;
+}
+
 // Update header fields / status (+timeline entry) / replace lines.
-export async function updateShipment(id, by, body = {}) {
+export function updateShipment(id, by, body = {}) {
+  return oneAtATime(id, () => applyUpdate(id, by, body));
+}
+
+async function applyUpdate(id, by, body) {
   const ship = await getShipment(id);
   if (!ship) return null;
   const now = new Date().toISOString();
@@ -305,6 +323,7 @@ export async function updateShipment(id, by, body = {}) {
         l.bins = prev.bins;
         l.shopifySynced = prev.shopifySynced;
         l.syncError = prev.syncError;
+        l.stockKey = prev.stockKey;
         l.receivedAt = prev.receivedAt;
         l.receivedBy = prev.receivedBy;
       }
@@ -334,8 +353,10 @@ const VARIANT_INV_ITEM = `query($id: ID!) {
   productVariant(id: $id) { id product { id } inventoryItem { id } }
 }`;
 
-const ADJUST = `mutation($input: InventoryAdjustQuantitiesInput!) {
-  inventoryAdjustQuantities(input: $input) {
+// The key makes the write safe to repeat: Shopify applies one key once, and answers a repeat with
+// the first result. Required for this mutation from API 2026-04.
+const ADJUST = `mutation($input: InventoryAdjustQuantitiesInput!, $key: String!) {
+  inventoryAdjustQuantities(input: $input) @idempotent(key: $key) {
     inventoryAdjustmentGroup { reason }
     userErrors { field message }
   }
@@ -376,11 +397,18 @@ async function pushLineToShopify(line) {
         input: {
           reason: 'received',
           name: 'available',
-          changes: [{ inventoryItemId: invItem, locationId: cfg.sellableLocationIds[0], delta: accepted }],
+          // changeFromQuantity null = add to whatever is there now; online orders keep moving it.
+          changes: [{ inventoryItemId: invItem, locationId: cfg.sellableLocationIds[0], delta: accepted, changeFromQuantity: null }],
         },
+        key: line.stockKey,
       });
       const errs = res.inventoryAdjustQuantities?.userErrors;
-      if (errs?.length) return { ok: false, error: errs.map((e) => e.message).join('; ') };
+      // Shopify answered and refused, so nothing was added: the next try is a new request.
+      // (When no answer came back we keep the key, because the units may have been added.)
+      if (errs?.length) {
+        line.stockKey = crypto.randomUUID();
+        return { ok: false, error: errs.map((e) => e.message).join('; ') };
+      }
       noteStockAdded(line.variantId, accepted);
     }
 
@@ -404,62 +432,100 @@ async function pushLineToShopify(line) {
   }
 }
 
-// Receive a set of lines: body.lines = [{ id, received, damaged, bins }]. Marks the shipment
-// receiving/received and syncs each line to Shopify (or records the error for later retry).
-export async function receiveShipment(id, by, body = {}) {
+const whole = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
+
+// Check one submitted count against its line. Throws with a message for the person counting.
+function readCount(line, u) {
+  const received = whole(u.received);
+  if (!Number.isInteger(received) || received < 0) throw new Error(`Enter the counted quantity for ${line.sku}`);
+  const damaged = u.damaged == null || u.damaged === '' ? 0 : whole(u.damaged);
+  if (!Number.isInteger(damaged) || damaged < 0) throw new Error(`Damaged must be a whole number for ${line.sku}`);
+  if (damaged > received) throw new Error(`Damaged is more than counted for ${line.sku}`);
+  // Far more than expected usually means single pieces were counted for something sold as a set.
+  if (line.expected > 0 && received > line.expected * 1.5 && u.confirmOver !== true) {
+    const err = new Error(`${line.sku}: counted ${received}, expected ${line.expected}. Count sets as 1, then confirm if it is right.`);
+    err.code = 'OVER_COUNT';
+    throw err;
+  }
+  const bins = Array.isArray(u.bins)
+    ? u.bins.map((b) => ({ bin: s(b?.bin, 24)?.trim().toUpperCase() || null, qty: Math.max(0, Math.floor(Number(b?.qty) || 0)) })).filter((b) => b.bin)
+    : line.bins;
+  return { received, damaged, bins };
+}
+
+// Save counts: body.lines = [{ id, received, damaged, bins, confirmOver }]. Each line is counted
+// once. The count is claimed in the database BEFORE Shopify is called, so a second tap, a second
+// phone or a retry finds it taken and adds nothing. Returns the shipment, plus `skipped` = ids of
+// lines someone had already counted.
+export function receiveShipment(id, by, body = {}) {
+  return oneAtATime(id, () => applyReceive(id, by, body));
+}
+
+async function applyReceive(id, by, body) {
   const ship = await getShipment(id);
   if (!ship) return null;
-  const now = new Date().toISOString();
+  if (ship.status === 'received') throw new Error('This shipment is already received, so nothing was added to stock');
+  if (ship.status === 'cancelled') throw new Error('This shipment is cancelled');
   const updates = new Map((body.lines || []).map((l) => [l.id, l]));
-  if (!ship.lines.some((l) => updates.has(l.id))) throw new Error('No lines to receive');
+  const asked = ship.lines.filter((l) => updates.has(l.id));
+  if (!asked.length) throw new Error('No lines to receive');
 
-  for (const line of ship.lines) {
-    const u = updates.get(line.id);
-    if (!u) continue;
-    line.received = Math.max(0, Math.floor(Number(u.received) || 0));
-    line.damaged = Math.max(0, Math.min(line.received, Math.floor(Number(u.damaged) || 0)));
-    line.bins = Array.isArray(u.bins)
-      ? u.bins.map((b) => ({ bin: s(b?.bin, 24)?.trim().toUpperCase() || null, qty: Math.max(0, Math.floor(Number(b?.qty) || 0)) })).filter((b) => b.bin)
-      : line.bins;
-    line.receivedAt = now;
-    line.receivedBy = by;
-    const push = await pushLineToShopify(line);
-    line.shopifySynced = push.ok;
-    line.syncError = push.ok ? null : push.error;
+  const skipped = asked.filter((l) => l.receivedAt).map((l) => l.id);
+  // Check every count first, so one bad number saves nothing.
+  const todo = asked.filter((l) => !l.receivedAt).map((line) => ({ line, count: readCount(line, updates.get(line.id)) }));
+  let saved = 0;
+
+  for (const { line, count } of todo) {
+    Object.assign(line, count, { receivedAt: new Date().toISOString(), receivedBy: by, stockKey: crypto.randomUUID(), shopifySynced: false, syncError: null });
+    if (pool) {
+      const { rowCount } = await q(
+        `UPDATE inbound_lines SET received=$2, damaged=$3, bins=$4, received_at=$5, received_by=$6, stock_key=$7, shopify_synced=false, sync_error=$8
+         WHERE id=$1 AND received_at IS NULL`,
+        [line.id, line.received, line.damaged, JSON.stringify(line.bins), line.receivedAt, by, line.stockKey, 'Not confirmed by Shopify yet']
+      );
+      if (!rowCount) {
+        skipped.push(line.id);
+        continue;
+      }
+    }
+    saved += 1;
+    await syncLine(line);
   }
+  if (!saved) return { ...(await getShipment(id)), skipped };
 
-  const allReceived = ship.lines.every((l) => l.receivedAt);
-  ship.status = allReceived ? 'received' : 'receiving';
-  ship.timeline = [
-    ...ship.timeline,
-    { at: now, status: ship.status, note: `Received ${ship.lines.filter((l) => updates.has(l.id)).length} line(s)`, by },
-  ];
+  const now = new Date().toISOString();
+  ship.status = ship.lines.every((l) => l.receivedAt) ? 'received' : 'receiving';
+  ship.timeline = [...ship.timeline, { at: now, status: ship.status, note: `Received ${saved} line(s)`, by }];
   ship.updatedAt = now;
+  if (pool) {
+    await q(`UPDATE inbound_shipments SET status=$2, timeline=$3, updated_at=$4 WHERE id=$1`, [id, ship.status, JSON.stringify(ship.timeline), now]);
+    return { ...(await getShipment(id)), skipped };
+  }
+  memShipments.set(id, ship);
+  return { ...ship, skipped };
+}
 
-  if (!pool) {
-    memShipments.set(id, ship);
-    return ship;
+// Send one counted line to Shopify and record how it went.
+async function syncLine(line) {
+  const push = await pushLineToShopify(line);
+  line.shopifySynced = push.ok;
+  line.syncError = push.ok ? null : push.error;
+  if (pool) {
+    await q('UPDATE inbound_lines SET variant_id=$2, title=$3, shopify_synced=$4, sync_error=$5, stock_key=$6 WHERE id=$1', [
+      line.id, line.variantId, line.title, line.shopifySynced, line.syncError, line.stockKey,
+    ]);
   }
-  await q(`UPDATE inbound_shipments SET status=$2, timeline=$3, updated_at=$4 WHERE id=$1`, [
-    id,
-    ship.status,
-    JSON.stringify(ship.timeline),
-    now,
-  ]);
-  for (const l of ship.lines) {
-    if (!updates.has(l.id)) continue;
-    await q(
-      `UPDATE inbound_lines SET received=$2, damaged=$3, bins=$4, shopify_synced=$5, sync_error=$6, received_at=$7, received_by=$8 WHERE id=$1`,
-      [l.id, l.received, l.damaged, JSON.stringify(l.bins), l.shopifySynced, l.syncError, l.receivedAt, l.receivedBy]
-    );
-  }
-  return ship;
+  return push.ok;
 }
 
 // Retry the Shopify write for lines that were counted in but never reached Shopify (unmatched
 // SKU at the time, a missing scope, a network error). Unmatched SKUs are re-resolved first.
 // Only lines with shopifySynced=false are touched, so a line is never added to stock twice.
-export async function resyncShipment(id, by) {
+export function resyncShipment(id, by) {
+  return oneAtATime(id, () => applyResync(id, by));
+}
+
+async function applyResync(id, by) {
   const ship = await getShipment(id);
   if (!ship) return null;
   const pending = ship.lines.filter((l) => l.receivedAt && !l.shopifySynced);
@@ -467,15 +533,8 @@ export async function resyncShipment(id, by) {
   await resolveLines(pending.filter((l) => !l.variantId));
   let synced = 0;
   for (const line of pending) {
-    const push = await pushLineToShopify(line);
-    line.shopifySynced = push.ok;
-    line.syncError = push.ok ? null : push.error;
-    if (push.ok) synced += 1;
-    if (pool) {
-      await q('UPDATE inbound_lines SET variant_id=$2, title=$3, shopify_synced=$4, sync_error=$5 WHERE id=$1', [
-        line.id, line.variantId, line.title, line.shopifySynced, line.syncError,
-      ]);
-    }
+    line.stockKey = line.stockKey || crypto.randomUUID(); // counted before keys were stored
+    if (await syncLine(line)) synced += 1;
   }
   const now = new Date().toISOString();
   ship.timeline = [

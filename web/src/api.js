@@ -14,7 +14,10 @@ async function failure(url, r) {
       /* nothing readable in the body */
     }
   }
-  return new Error(detail ? `${detail} (${r.status})` : `${url} → ${r.status}`);
+  const err = new Error(detail ? `${detail} (${r.status})` : `${url} → ${r.status}`);
+  err.status = r.status;
+  err.detail = detail;
+  return err;
 }
 
 async function jget(url) {
