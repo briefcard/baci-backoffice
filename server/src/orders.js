@@ -4,8 +4,9 @@
 //
 // A cart can mix items that are in stock now with items that aren't. Per line, we split the
 // requested quantity into a "ready" portion (covered by live stock) and a "backorder" portion
-// (the shortfall) and submit them as up to TWO separate draft orders: one fulfillable today,
-// and one flagged for a deposit — since the office needs to invoice/ship these independently.
+// (the shortfall). By default (cfg.payInFull) both go on ONE draft order charged in full, and the
+// split is kept in the order book. With PAY_IN_FULL=false they become separate drafts, the
+// backorder one with a deposit.
 import { shopifyGraphQL } from './shopify.js';
 import { cache } from './snapshot.js';
 import { round2, maxAdditionalPct } from './domain.js';
@@ -48,6 +49,13 @@ function splitLines(lines) {
     if (backorderQty > 0) backorder.push({ v, qty: backorderQty });
   }
   return { ready, backorder };
+}
+
+// Ready + backorder entries as one entry per variant, in-stock items first.
+function mergeLines(ready, backorder) {
+  const out = new Map();
+  for (const { v, qty } of [...ready, ...backorder]) out.set(v.id, { v, qty: (out.get(v.id)?.qty || 0) + qty });
+  return [...out.values()];
 }
 
 // Price a set of {v, qty} entries at wholesale (override or global %). Returns Shopify line
@@ -200,12 +208,36 @@ export async function createOrders(rep, body = {}, opts = {}) {
   if (cardOnFile) baseAttrs.push({ key: 'Card on file', value: 'Save card at register (POS)' });
 
   const result = { ready: null, backorder: null };
+  // Oversell guard: hold the draft's units so other reps / the online store can't sell them while
+  // payment is being collected. Expires automatically if never completed.
+  const reserveUntil =
+    cfg.reserveHours > 0 ? new Date(Date.now() + cfg.reserveHours * 3600 * 1000).toISOString() : null;
 
-  if (readyItems.length) {
-    // Oversell guard: hold this draft's inventory so other reps / the online store can't sell
-    // the same units while payment is being collected. Expires automatically if never completed.
-    const reserveUntil =
-      cfg.reserveHours > 0 ? new Date(Date.now() + cfg.reserveHours * 3600 * 1000).toISOString() : null;
+  if (cfg.payInFull) {
+    // One line per item (in-stock + pre-order units together), one draft, one payment.
+    // The hold also covers the pre-order units: without it Shopify's payment page tells the buyer
+    // they are sold out and drops them from the order (checked on the live store 2026-12-27).
+    const later = backorder.map(({ v, qty }) => `${v.sku || v.productTitle} x${qty}`);
+    const laterUnits = backorder.reduce((n, { qty }) => n + qty, 0);
+    const laterNote = later.length
+      ? `One payment covers the whole order. Ships later, not in stock when ordered (${laterUnits} unit${laterUnits === 1 ? '' : 's'}): ${later.join(', ')}.`
+      : '';
+    result.ready = await submitDraftOrder({
+      lineItems: priceLines(mergeLines(ready, backorder), discountPct).lineItems,
+      tags: [...baseTags, 'pay-in-full', later.length ? 'has-preorder' : 'ready-to-ship'],
+      customAttributes: later.length ? [...baseAttrs, { key: 'Ships later', value: `${laterUnits} unit${laterUnits === 1 ? '' : 's'}` }] : baseAttrs,
+      note: [notes, laterNote].filter(Boolean).join('\n\n'),
+      customerId,
+      customer,
+      volumeDiscountPct: applied,
+      reserveUntil,
+      shippingAddress: shipAddress,
+    });
+    result.ready.payInFull = true;
+    result.ready.laterUnits = laterUnits;
+  }
+
+  if (!cfg.payInFull && readyItems.length) {
     result.ready = await submitDraftOrder({
       lineItems: readyItems,
       tags: [...baseTags, 'ready-to-ship'],
@@ -219,7 +251,7 @@ export async function createOrders(rep, body = {}, opts = {}) {
     });
   }
 
-  if (backItems.length) {
+  if (!cfg.payInFull && backItems.length) {
     const backAfterVolume = round2(backSubtotal * (1 - applied / 100));
     const depositAmount = round2(backAfterVolume * (depositPct / 100));
     const balanceAmount = round2(backAfterVolume - depositAmount);

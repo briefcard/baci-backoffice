@@ -60,6 +60,13 @@ installed:true, ~279 products, reps connected.
   `b2b.wholesale_price` overrides win). MSRP shown alongside, plainly (not struck on the form).
 - **Volume ladder** (only rep lever, order-level, capped): +2% per $10k wholesale-subtotal band,
   cap +10% at $50k (shop metafield `b2b.volume_discount_tiers`).
+- **Pay in full (default since 2026-12-27, owner's rule):** one draft per order, in-stock and pre-order
+  items together, charged in full, so the buyer enters a card once. Tags `pay-in-full` +
+  `ready-to-ship` or `has-preorder`; the note and `Ships later` attribute say what ships later; the
+  order book keeps the per-line split. The +72h hold covers pre-order units too and is REQUIRED:
+  without it Shopify's payment page shows "Sold out" and drops them (checked live 2026-12-27). After
+  the hold lapses an unpaid link stops working for out-of-stock items. Paid = Shopify order `PAID`
+  -> reservations firm (`order_paid`). `PAY_IN_FULL=false` restores the deposit flow below.
 - **Backorder deposits:** new customer **40%**, repeat **30%** (shop metafield `b2b.deposit_pct`).
   "Repeat" = Shopify customer tag matching `/b2b/i`, resolved SERVER-side (never client-trusted).
 - **Oversell guard:** each cart line split by live Miami stock → up to TWO draft orders (ready +

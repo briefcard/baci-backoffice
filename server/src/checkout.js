@@ -89,6 +89,7 @@ function parseDraft(n) {
     depositFor: attrs['Deposit for'] || null,
     depositInvoiced,
     balanceReady,
+    shipsLater: tags.includes('has-preorder') ? attrs['Ships later'] || 'some items' : null,
     invoiceUrl: n.invoiceUrl || null,
     adminUrl: `https://admin.shopify.com/store/${storeHandle()}/draft_orders/${n.legacyResourceId}`,
   };

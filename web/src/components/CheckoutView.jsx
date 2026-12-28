@@ -41,10 +41,9 @@ export function CheckoutView({ config }) {
           <p>
             This tab is the payment queue for the person at the register. Every order a rep
             confirms becomes a Shopify <strong>draft order</strong>, and it appears here with the{' '}
-            <strong>exact amount to collect now</strong> — the full total for ready-to-ship
-            orders, or just the deposit for backorders. "Take payment" opens that draft in
-            Shopify, where you collect payment (register card reader, POS, or invoice) and the
-            draft becomes a real paid order.
+            <strong>exact amount to collect now</strong> — the full order total,
+            including items that ship later. The buyer scans the payment code and pays once, and
+            the draft becomes a real paid order.
           </p>
           <p className="muted">
             It's empty because this app isn't connected to the live Shopify store yet (no orders
@@ -123,6 +122,7 @@ function CheckoutRow({ d, currency, completed }) {
           {d.rep ? ` · ${d.rep}` : ''}
           {isBackorder && d.customerTier ? ` · ${d.customerTier}` : ''}
         </div>
+        {d.shipsLater && <div className="co-line3 small">Paid in full now · {d.shipsLater} ship later</div>}
         {isDeposit && d.depositFor && <div className="co-line3 small">Deposit for backorder {d.depositFor}</div>}
         {waiting && (
           <div className="co-line3 small">

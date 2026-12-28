@@ -152,8 +152,8 @@ function GalleryCard({ product, pct, currency, onZoom, availability, qty, setQ, 
                   {packSize(v) > 1 && entered > 0 && (
                     <small className="lb-var-pieces">= {pieces(v, entered)} pieces</small>
                   )}
-                  {out && <em className="flater">deposit · ~{lead}</em>}
-                  {!out && over > 0 && <em className="flater">+{over} on deposit</em>}
+                  {out && <em className="flater">pre-order · ~{lead}</em>}
+                  {!out && over > 0 && <em className="flater">+{over} pre-order</em>}
                 </span>
                 <input
                   className="lb-qty"
@@ -413,7 +413,7 @@ export function Lookbook({ catalog, onStart, cta = 'Start your order ▸', avail
   );
 }
 
-// The customer's submit sheet — lines with the ready/deposit split, contact fields, and the
+// The customer's submit sheet — lines with the in-stock/pre-order split, contact fields, and the
 // offline-queueing submit. Lives here (not OrderFormView) so both the lookbook and the form can
 // use it without a circular import; totals are NEVER rendered in customer mode.
 export function ReviewSheet({ chosen, availability, currency, mode, code, onBack, onDone, setQ, prefill, intent = 'order' }) {
@@ -500,7 +500,7 @@ export function ReviewSheet({ chosen, availability, currency, mode, code, onBack
                       )}
                       {dep > 0 && (
                         <span className="cs-dep">
-                          {now > 0 ? ` — ${now} now · ${dep} on deposit` : ' — on deposit (ships when available)'}
+                          {now > 0 ? ` — ${now} now · ${dep} pre-order` : ' — pre-order (ships when it arrives)'}
                         </span>
                       )}
                     </div>
@@ -516,8 +516,8 @@ export function ReviewSheet({ chosen, availability, currency, mode, code, onBack
           {!quote &&
             chosen.some((c) => c.qty > Math.max(0, availability?.[c.variant.id] ?? c.variant.available ?? 0)) && (
               <div className="dep-note">
-                Quantities beyond what's on hand are <strong>secured with a deposit</strong> and ship
-                as soon as stock arrives — so nothing gets oversold. Your rep will go over the details.
+                Quantities beyond what's on hand are <strong>pre-orders</strong> and ship when stock
+                arrives. Your rep will confirm timing before you pay.
               </div>
             )}
 

@@ -421,7 +421,7 @@ export function setOrderFirm(orderId, firm) {
 
 // Update the draft/deposit/balance records kept on an order.
 export async function updateOrder(id, fields) {
-  const cols = { depositDraft: 'deposit_draft', balance: 'balance', backorderDraft: 'backorder_draft', payment: 'payment' };
+  const cols = { readyDraft: 'ready_draft', depositDraft: 'deposit_draft', balance: 'balance', backorderDraft: 'backorder_draft', payment: 'payment' };
   if (!pool) {
     const o = mem.orders.get(id);
     if (o) for (const k of Object.keys(cols)) if (fields[k] !== undefined) o[k] = fields[k];

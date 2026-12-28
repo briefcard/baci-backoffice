@@ -44,6 +44,8 @@ function eventText(e) {
       return `Order placed${d.by ? ` by ${d.by}` : ''}`;
     case 'deposit_paid':
       return `Deposit ${d.draft || ''} paid${d.order ? ` (Shopify order ${d.order})` : ''}${d.verified === false ? ' — payment not verified' : ''}`;
+    case 'order_paid':
+      return `Paid in full${d.order ? ` (Shopify order ${d.order})` : ''}${d.verified === false ? ' — payment not verified' : ''}`;
     case 'balance_prepared':
       return `Balance invoice prepared on ${d.draft || 'the backorder'}`;
     case 'units_released':
@@ -66,7 +68,7 @@ function summary(o) {
   const parts = [];
   if (unsourced) parts.push(`${unsourced} to order`);
   if (incoming.length) parts.push(etas.length ? `arriving ${fmtDate(etas[etas.length - 1])}` : 'arriving, no date');
-  if (!unsourced && !incoming.length) parts.push(o.backorderDraft ? 'all goods in Miami' : 'ready to ship');
+  if (!unsourced && !incoming.length) parts.push(o.backorderDraft || o.readyDraft?.laterUnits ? 'all goods in Miami' : 'ready to ship');
   return parts.join(' · ');
 }
 
@@ -104,7 +106,7 @@ export function OrdersView({ canPrepare, currency = 'USD' }) {
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     return orders.filter((o) => {
-      if (filter === 'backorder' && !o.backorderDraft) return false;
+      if (filter === 'backorder' && !o.backorderDraft && !o.readyDraft?.laterUnits) return false;
       if (filter === 'deposit' && !(o.depositDraft && o.depositDraft.status !== 'paid')) return false;
       if (filter === 'attention' && !o.attention) return false;
       if (!t) return true;
@@ -271,7 +273,7 @@ function OrderDetail({ id, canPrepare, currency, onBack }) {
           </div>
         </div>
         <div className="ord-links">
-          {draftLink(o.readyDraft, 'Ready order')}
+          {draftLink(o.readyDraft, o.readyDraft?.payInFull ? 'Order' : 'Ready order')}
           {draftLink(o.backorderDraft, 'Backorder')}
           {draftLink(o.depositDraft, 'Deposit invoice')}
         </div>
@@ -323,7 +325,7 @@ function OrderDetail({ id, canPrepare, currency, onBack }) {
           {o.readyDraft && (
             <div className="ord-money-row">
               <span>
-                Ready to ship · {o.readyDraft.name} <PayBadge p={pay.ready} label="" />
+                {o.readyDraft.payInFull ? 'Full payment' : 'Ready to ship'} · {o.readyDraft.name} <PayBadge p={pay.ready} label="" />
                 {pay.ready?.fulfillmentStatus && <span className="muted small"> · {words(pay.ready.fulfillmentStatus)}</span>}
               </span>
               <span>{money(readyTotal, currency)}</span>
