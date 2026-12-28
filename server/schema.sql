@@ -284,3 +284,7 @@ ALTER TABLE inbound_lines ADD COLUMN IF NOT EXISTS cbm NUMERIC;         -- volum
 ALTER TABLE inbound_shipments ADD COLUMN IF NOT EXISTS incoterm TEXT;       -- EXW | FOB <port>
 ALTER TABLE inbound_shipments ADD COLUMN IF NOT EXISTS payment_terms TEXT;
 ALTER TABLE intake_documents ADD COLUMN IF NOT EXISTS applied JSONB;        -- { at, by, summary } once applied
+
+-- One key per stock write (added later; idempotent). Shopify applies a key once, so repeating a
+-- write that may already have gone through cannot add the units twice.
+ALTER TABLE inbound_lines ADD COLUMN IF NOT EXISTS stock_key TEXT;

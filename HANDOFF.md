@@ -377,3 +377,20 @@ Phase 0 + first half of phase 1 of the procurement/tracking plan. Run `cd server
   unit_cost, currency, made_in, hs_code, cartons, net_kg, gross_kg, cbm; `inbound_shipments` gained
   incoterm, payment_terms; `intake_documents.applied`. Adding lines and changing quantities are
   opt-in. The route re-runs `reconcile` and `noteEtaChange`.
+
+- **Receive, one line at a time (2026-12-27, branch `claude/receive-one-line-at-a-time`, NOT merged):**
+  - `ReceiveModal`: counts start blank and each line saves on its own. A saved line locks.
+  - `receiveShipment` claims a line in the database (`received_at IS NULL`) before it calls
+    Shopify, so a second tap or a second phone adds nothing (`skipped` in the reply). A shipment
+    already `received` is refused. A blank or invalid count is a 400. A count above 1.5x expected
+    is a 409 until it is sent with `confirmOver` (usually pieces counted for a set).
+  - `inbound_lines.stock_key`: the idempotency key of the stock write. `@idempotent` is REQUIRED on
+    `inventoryAdjustQuantities` from API 2026-04, which this app uses, and was never sent. The key
+    is kept when Shopify did not answer (retry is safe) and replaced when Shopify refused. Shopify
+    does not promise how long it remembers a key, so check the item's inventory history before
+    retrying an unanswered write days later.
+  - Work on one shipment is queued (`oneAtATime`), so the editor cannot overwrite a count.
+  - `expected` must be in the unit Shopify sells. Supplier papers often list single pieces.
+  - Bins typed on a line still REPLACE the product's `warehouse.bin_location` list (unchanged).
+  - Tests: `server/test/receive.test.mjs`, in memory and on Postgres with `TEST_DATABASE_URL`. NOT
+    verified against the live store: check the first saved line in Shopify's inventory history.

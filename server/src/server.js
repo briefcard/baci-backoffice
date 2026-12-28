@@ -255,12 +255,13 @@ app.post('/api/inbound/:id/receive', { preHandler: requireAuth }, async (req, re
   try {
     ship = await receiveShipment(req.params.id, req.rep.email, req.body || {});
   } catch (err) {
-    return reply.code(400).send({ error: String(err?.message || err) });
+    return reply.code(err?.code === 'OVER_COUNT' ? 409 : 400).send({ error: String(err?.message || err), code: err?.code });
   }
   if (!ship) return reply.code(404).send({ error: 'not found' });
   await refreshRollup();
   await reconcile();
-  return { ok: true, shipment: ship };
+  const { skipped, ...shipment } = ship;
+  return { ok: true, shipment, skipped };
 });
 
 // Retry the Shopify stock write for received lines that never synced. Same gate as receive.

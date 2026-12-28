@@ -952,63 +952,81 @@ function ShipmentEditor({ shipment, prefill, skuIndex, onClose, onSaved }) {
   );
 }
 
-// The QA intake (replaces the Google Sheet): per line — counted, damaged, and bin locations
-// with qty per bin (multi-bin, like Location1..4 on the sheet). Good units (counted − damaged)
-// go up in Shopify at Miami; bin codes go to the product's warehouse.bin_location metafield.
-// knownBins = every location ID used so far, offered as type-ahead suggestions. Any NEW code
-// typed here is accepted as-is (normalized to uppercase server-side) and automatically joins
-// the suggestion list for future receives — no separate "manage locations" step needed.
-function ReceiveModal({ shipment, onClose, onDone, knownBins = [], skuIndex }) {
-  const [rows, setRows] = useState(
-    shipment.lines
-      .filter((l) => !l.receivedAt)
-      .map((l) => ({
-        id: l.id,
-        sku: l.sku,
-        title: l.title,
-        expected: l.expected,
-        received: l.expected,
-        damaged: 0,
-        bins: [{ bin: '', qty: l.expected }],
-      }))
-  );
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+// The QA intake (replaces the Google Sheet), one line at a time: counted, damaged, and bin
+// locations with qty per bin. "Save" on a line adds its good units (counted − damaged) to Shopify
+// at Miami and its bin codes to the product's warehouse.bin_location metafield. Counts start
+// blank, so nothing reaches stock that nobody typed; a saved line locks, and the server refuses a
+// second count of it. knownBins = every location ID used so far, offered as type-ahead; any NEW
+// code typed here is accepted (upper-cased server-side) and joins the list for next time.
+export function ReceiveModal({ shipment, onClose, onDone, knownBins = [], skuIndex }) {
+  const [lines, setLines] = useState(shipment.lines);
+  const [drafts, setDrafts] = useState({}); // line id -> what is being typed
+  const [busy, setBusy] = useState(null); // line id being saved
+  const [errs, setErrs] = useState({}); // line id -> message
+  const [over, setOver] = useState({}); // line id -> true when a large count needs confirming
+  const [find, setFind] = useState('');
+  const [changed, setChanged] = useState(false);
 
-  const setRow = (i, patch) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const setBin = (i, bi, patch) =>
-    setRows((rs) =>
-      rs.map((r, j) =>
-        j === i ? { ...r, bins: r.bins.map((b, k) => (k === bi ? { ...b, ...patch } : b)) } : r
-      )
-    );
+  const blank = { received: '', damaged: '', bins: [{ bin: '', qty: '' }] };
+  const draftOf = (id) => drafts[id] || blank;
+  const edit = (id, patch) => {
+    setDrafts((d) => ({ ...d, [id]: { ...(d[id] || blank), ...patch } }));
+    setErrs((e) => ({ ...e, [id]: '' }));
+    setOver((o) => ({ ...o, [id]: false }));
+  };
+  const editBin = (id, bi, patch) => edit(id, { bins: draftOf(id).bins.map((b, k) => (k === bi ? { ...b, ...patch } : b)) });
 
-  const submit = async () => {
-    setBusy(true);
-    setErr('');
+  const typed = lines.some((l) => !l.receivedAt && draftOf(l.id).received !== '');
+  const close = () => {
+    if (typed && !window.confirm('You have counts that are not saved. Close anyway?')) return;
+    (changed ? onDone : onClose)();
+  };
+
+  const save = async (line) => {
+    if (busy) return;
+    const d = draftOf(line.id);
+    const good = Number(d.received) - (Number(d.damaged) || 0);
+    const bins = d.bins.filter((b) => b.bin.trim());
+    setBusy(line.id);
+    setErrs((e) => ({ ...e, [line.id]: '' }));
     try {
-      const body = {
-        lines: rows.map((r) => ({
-          id: r.id,
-          received: r.received,
-          damaged: r.damaged,
-          bins: r.bins.filter((b) => b.bin && b.qty > 0),
-        })),
-      };
-      await api.inboundReceive(shipment.id, body);
-      onDone();
+      const res = await api.inboundReceive(shipment.id, {
+        lines: [{
+          id: line.id,
+          received: Number(d.received),
+          damaged: Number(d.damaged) || 0,
+          // One bin with no quantity = everything went there.
+          bins: bins.map((b) => ({ bin: b.bin, qty: b.qty === '' && bins.length === 1 ? good : Number(b.qty) || 0 })),
+          confirmOver: !!over[line.id],
+        }],
+      });
+      setLines(res.shipment.lines);
+      setChanged(true);
+      setDrafts((x) => ({ ...x, [line.id]: undefined }));
+      setOver((o) => ({ ...o, [line.id]: false }));
+      if (res.skipped?.includes(line.id)) {
+        setErrs((e) => ({ ...e, [line.id]: 'Already counted by someone else. Your count was not added.' }));
+      }
     } catch (e) {
-      setErr(e?.message || 'Receive failed');
-      setBusy(false);
+      if (e?.status === 409) setOver((o) => ({ ...o, [line.id]: true }));
+      setErrs((x) => ({ ...x, [line.id]: e?.detail || e?.message || 'Not saved' }));
+    } finally {
+      setBusy(null);
     }
   };
 
+  const done = lines.filter((l) => l.receivedAt).length;
+  const want = find.trim().toLowerCase();
+  const shown = lines
+    .filter((l) => !want || `${l.sku} ${l.title || ''}`.toLowerCase().includes(want))
+    .sort((a, b) => Number(!!a.receivedAt) - Number(!!b.receivedAt));
+
   return (
-    <div className="cart-overlay" onClick={onClose}>
+    <div className="cart-overlay" onClick={close}>
       <div className="cart" onClick={(e) => e.stopPropagation()}>
         <div className="cart-head">
-          <strong>Receive · {shipment.origin || shipment.reference || 'shipment'}</strong>
-          <button className="x" onClick={onClose}>✕</button>
+          <strong>Receive · {shipment.reference || shipment.origin || 'shipment'}</strong>
+          <button className="x" onClick={close}>✕</button>
         </div>
         <div className="cart-body">
           <datalist id="bin-options">
@@ -1016,60 +1034,79 @@ function ReceiveModal({ shipment, onClose, onDone, knownBins = [], skuIndex }) {
               <option key={b} value={b} />
             ))}
           </datalist>
-          {rows.length === 0 && <div className="muted center">All lines already received.</div>}
-          {rows.map((r, i) => {
-            const good = Math.max(0, r.received - r.damaged);
-            // Placeholder = where this SKU currently lives in Shopify (warehouse.bin_location),
-            // so restocking the same shelf is zero-typing; a new location can always be typed.
-            const cur = skuIndex?.get((r.sku || '').toLowerCase())?.product?.binLocation || [];
+          <div className="rcv-top">
+            <strong>{done} of {lines.length} lines counted</strong>
+            <input className="rcv-find" placeholder="Find an item" value={find} onChange={(e) => setFind(e.target.value)} />
+          </div>
+          <div className="muted small">Count in the unit we sell. A set of 6 counts as 1.</div>
+          {shown.length === 0 && <div className="muted center">No items match.</div>}
+          {shown.map((l) => {
+            if (l.receivedAt) {
+              const good = Math.max(0, (l.received || 0) - (l.damaged || 0));
+              return (
+                <div className="rcv-line saved" key={l.id}>
+                  <div className="rcv-head">
+                    <span className="fsku">{l.sku}</span>
+                    <span className="small muted">{l.title || ''} · counted {l.received} of {l.expected}{l.damaged ? ` · ${l.damaged} damaged` : ''}</span>
+                  </div>
+                  {l.shopifySynced ? (
+                    <span className="rcv-good">✓ {good} added to Shopify</span>
+                  ) : (
+                    <span className="err small">Counted, but not in Shopify yet: {l.syncError || 'no answer'}. Open the shipment to retry.</span>
+                  )}
+                  {errs[l.id] && <div className="err small">{errs[l.id]}</div>}
+                </div>
+              );
+            }
+            const d = draftOf(l.id);
+            const n = Number(d.received);
+            const ready = d.received !== '' && Number.isInteger(n) && n >= 0;
+            const good = Math.max(0, n - (Number(d.damaged) || 0));
+            const diff = n - (l.expected || 0);
+            // Placeholder = where this SKU lives in Shopify now (warehouse.bin_location).
+            const cur = skuIndex?.get((l.sku || '').toLowerCase())?.product?.binLocation || [];
             return (
-              <div className="rcv-line" key={r.id}>
+              <div className="rcv-line" key={l.id}>
                 <div className="rcv-head">
-                  <span className="fsku">{r.sku}</span>
-                  <span className="small muted">{r.title || ''} · expected {r.expected}</span>
+                  <span className="fsku">{l.sku}</span>
+                  <span className="small muted">{l.title || ''} · expected {l.expected}</span>
                 </div>
                 <div className="rcv-nums">
                   <label>
                     Counted
-                    <input className="fqty" type="number" min="0" value={r.received} onChange={(e) => setRow(i, { received: Number(e.target.value) || 0 })} />
+                    <input className="fqty" type="number" inputMode="numeric" min="0" value={d.received} onChange={(e) => edit(l.id, { received: e.target.value })} />
                   </label>
                   <label>
                     Damaged
-                    <input className="fqty" type="number" min="0" value={r.damaged} onChange={(e) => setRow(i, { damaged: Number(e.target.value) || 0 })} />
+                    <input className="fqty" type="number" inputMode="numeric" min="0" placeholder="0" value={d.damaged} onChange={(e) => edit(l.id, { damaged: e.target.value })} />
                   </label>
-                  <span className="rcv-good">→ {good} to shelf</span>
+                  {ready && diff !== 0 && <span className="rcv-diff">{diff > 0 ? `${diff} more than expected` : `${-diff} short`}</span>}
                 </div>
                 <div className="rcv-bins">
-                  {r.bins.map((b, bi) => (
+                  {d.bins.map((b, bi) => (
                     <span className="rcv-bin" key={bi}>
                       <input
                         list="bin-options"
                         placeholder={cur[bi] || cur.join(', ') || 'Location (1D4)'}
                         value={b.bin}
-                        onChange={(e) => setBin(i, bi, { bin: e.target.value })}
+                        onChange={(e) => editBin(l.id, bi, { bin: e.target.value })}
                       />
-                      <input className="fqty" type="number" min="0" value={b.qty} onChange={(e) => setBin(i, bi, { qty: Number(e.target.value) || 0 })} />
+                      {d.bins.length > 1 && (
+                        <input className="fqty" type="number" inputMode="numeric" min="0" placeholder="Qty" value={b.qty} onChange={(e) => editBin(l.id, bi, { qty: e.target.value })} />
+                      )}
                     </span>
                   ))}
-                  <button className="link" onClick={() => setRow(i, { bins: [...r.bins, { bin: '', qty: 0 }] })}>
+                  <button className="link" onClick={() => edit(l.id, { bins: [...d.bins, { bin: '', qty: '' }] })}>
                     + bin
                   </button>
                 </div>
+                {errs[l.id] && <div className="err small">{errs[l.id]}</div>}
+                <button className="primary" disabled={!ready || !!busy} onClick={() => save(l)}>
+                  {busy === l.id ? 'Saving…' : !ready ? 'Enter a count' : over[l.id] ? `Yes, add ${good} to Shopify` : `Save · add ${good} to Shopify`}
+                </button>
               </div>
             );
           })}
-
-          {err && <div className="err">{err}</div>}
-          {rows.length > 0 && (
-            <button className="primary" disabled={busy} onClick={submit}>
-              {busy ? 'Receiving…' : 'Confirm intake → update stock'}
-            </button>
-          )}
-          <div className="muted small">
-            Good units (counted − damaged) are added to Miami stock in Shopify; bin codes update
-            the product's warehouse location field. If Shopify rejects the write (scope pending),
-            it's recorded and flagged for retry — nothing is lost.
-          </div>
         </div>
       </div>
     </div>
